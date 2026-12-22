@@ -124,6 +124,8 @@ examples:
                     help="HTTP timeout in seconds (default: 10)")
     ap.add_argument("--retries", type=int, default=1,
                     help="Retry count (default: 1)")
+    ap.add_argument("-f", "--follow-redirects", action="store_true",
+                    help="Follow HTTP redirects (disabled by default)")
     ap.add_argument("--user-agent", metavar="UA",
                     help="Custom User-Agent header")
     ap.add_argument("--no-color", action="store_true",
@@ -216,7 +218,8 @@ examples:
     try:
         with ThreadPoolExecutor(max_workers=args.threads) as pool:
             futures = {
-                pool.submit(scan_url, url, args.timeout, args.user_agent, args.retries): url
+                pool.submit(scan_url, url, args.timeout, args.user_agent,
+                           args.retries, args.follow_redirects): url
                 for url in urls
             }
 

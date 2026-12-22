@@ -29,8 +29,20 @@ class _RedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Stops on the first response -- no redirects followed."""
+
+    def http_error_301(self, req, fp, code, msg, headers):
+        return fp
+
+    http_error_302 = http_error_301
+    http_error_303 = http_error_301
+    http_error_307 = http_error_301
+    http_error_308 = http_error_301
+
+
 def fetch_url(url: str, timeout: int = 10, user_agent: str | None = None,
-              retries: int = 1) -> dict:
+              retries: int = 1, follow_redirects: bool = False) -> dict:
     """
     Fetch a URL and return structured response data.
 
@@ -53,7 +65,10 @@ def fetch_url(url: str, timeout: int = 10, user_agent: str | None = None,
     ctx.verify_mode = ssl.CERT_NONE
 
     jar = CookieJar()
-    redir = _RedirectHandler()
+    if follow_redirects:
+        redir = _RedirectHandler()
+    else:
+        redir = _NoRedirectHandler()
     opener = urllib.request.build_opener(
         urllib.request.HTTPSHandler(context=ctx),
         urllib.request.HTTPCookieProcessor(jar),
@@ -91,7 +106,8 @@ def fetch_url(url: str, timeout: int = 10, user_agent: str | None = None,
 
     # Merge headers from every hop
     resp_headers: dict[str, str] = {}
-    all_sources = list(redir.redirect_headers) + [resp.headers]
+    hop_headers = getattr(redir, "redirect_headers", [])
+    all_sources = list(hop_headers) + [resp.headers]
     for hdrs in all_sources:
         for key in hdrs:
             resp_headers[key.lower()] = hdrs[key]
@@ -117,7 +133,7 @@ def fetch_url(url: str, timeout: int = 10, user_agent: str | None = None,
 
 
 def scan_url(url: str, timeout: int = 10, user_agent: str | None = None,
-             retries: int = 1) -> dict:
+             retries: int = 1, follow_redirects: bool = False) -> dict:
     """
     Scan a single URL: fetch -> detect -> categorize.
 
@@ -125,7 +141,8 @@ def scan_url(url: str, timeout: int = 10, user_agent: str | None = None,
     Never raises; errors go in result["error"].
     """
     try:
-        result = fetch_url(url, timeout=timeout, user_agent=user_agent, retries=retries)
+        result = fetch_url(url, timeout=timeout, user_agent=user_agent,
+                          retries=retries, follow_redirects=follow_redirects)
         detected, versions = detect_technologies(result)
         cats = categorize(detected)
         return {
