@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webxray"
+version = "1.0.0"
+description = "Fast, fingerprint-based web technology detector — zero dependencies, zero API keys"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "D1rk9ghT"}]
+keywords = ["security", "recon", "fingerprint", "web", "technology", "detection", "bug-bounty"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Internet :: WWW/HTTP",
+]
+
+[project.urls]
+Homepage = "https://github.com/D1rk9ghT/webxray"
+Issues = "https://github.com/D1rk9ghT/webxray/issues"
+
+[project.scripts]
+webxray = "webxray.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
