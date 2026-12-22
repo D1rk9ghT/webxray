@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import signal
 import sys
 import threading
@@ -40,6 +41,53 @@ def _read_stdin() -> list[str]:
         if line and not line.startswith("#"):
             urls.append(line)
     return urls
+
+
+def _expand_targets(raw: list[str]) -> tuple[list[str], int, int]:
+    """Expand CIDR ranges into individual host IPs.
+
+    Returns (targets, ipv4_expanded_count, ipv6_skipped_count).
+    IPv4 CIDRs are expanded to individual hosts.
+    IPv6 CIDRs are skipped (too large for HTTP scanning).
+    """
+    targets: list[str] = []
+    seen: set[str] = set()
+    v4_expanded = 0
+    v6_skipped = 0
+
+    for line in raw:
+        if line.startswith(("http://", "https://")):
+            if line not in seen:
+                seen.add(line)
+                targets.append(line)
+            continue
+
+        if "/" in line:
+            try:
+                net = ipaddress.ip_network(line, strict=False)
+            except ValueError:
+                if line not in seen:
+                    seen.add(line)
+                    targets.append(line)
+                continue
+
+            if net.version == 6:
+                v6_skipped += 1
+                continue
+
+            for host in net.hosts():
+                ip = str(host)
+                if ip not in seen:
+                    seen.add(ip)
+                    targets.append(ip)
+                    v4_expanded += 1
+            continue
+
+        if line not in seen:
+            seen.add(line)
+            targets.append(line)
+
+    return targets, v4_expanded, v6_skipped
 
 
 def _list_technologies() -> None:
@@ -98,8 +146,10 @@ def main(argv: list[str] | None = None) -> None:
         epilog="""\
 examples:
   webxray -u https://example.com
+  webxray -u 10.0.0.1:8080
   webxray -l hosts.txt -o results.json
   webxray -l hosts.txt -t 50 --timeout 5
+  webxray -l ip-ranges.txt -t 100 --no-js    # scan CIDR ranges
   cat urls.txt | webxray --stdin
   webxray -u https://example.com --detail
   webxray -l hosts.txt -se                    # show errors
@@ -178,6 +228,14 @@ examples:
         print(f"{C('[ERR]', 'red')} no URLs provided.", file=sys.stderr)
         sys.exit(1)
 
+    raw_count = len(urls)
+    urls, v4_expanded, v6_skipped = _expand_targets(urls)
+
+    if not urls:
+        print(f"{C('[ERR]', 'red')} no scannable targets after CIDR expansion.",
+              file=sys.stderr)
+        sys.exit(1)
+
     show_progress = not args.quiet and not args.detail and len(urls) > 1
 
     if not args.quiet:
@@ -191,6 +249,12 @@ examples:
         print(f"      {C('made by', 'dim')} {C('@hacktube5', 'bold')}")
         print(f"      {C(f'{len(urls)} target(s)', 'bold')} / "
               f"{C(f'{args.threads} threads', 'bold')}")
+        if v4_expanded:
+            print(f"      {C(f'{v4_expanded} IPs', 'dim')} expanded from "
+                  f"{C(f'{raw_count - (len(urls) - v4_expanded)} CIDR(s)', 'dim')}")
+        if v6_skipped:
+            print(f"      {C(f'{v6_skipped} IPv6 CIDR(s) skipped', 'yellow')} "
+                  f"(too large for HTTP scan)")
         print()
 
     # Graceful Ctrl+C

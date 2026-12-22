@@ -1,6 +1,7 @@
 """HTTP fetcher with full cookie collection, redirect chain capture, JS analysis, and retries."""
 from __future__ import annotations
 
+import ipaddress as _ipaddress
 import re
 import ssl
 import urllib.request
@@ -55,7 +56,14 @@ def fetch_url(url: str, timeout: int = 10, user_agent: str | None = None,
     redirect_chain.
     """
     if not url.startswith(("http://", "https://")):
-        url = "https://" + url
+        try:
+            addr = _ipaddress.ip_address(url)
+            if addr.version == 6:
+                url = f"https://[{url}]"
+            else:
+                url = f"https://{url}"
+        except ValueError:
+            url = "https://" + url
 
     input_url = url
 
