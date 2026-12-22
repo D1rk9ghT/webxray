@@ -1,4 +1,4 @@
-"""Output formatters: colored table, JSON, CSV."""
+"""Output formatters: compact one-liner (default), detailed table, JSON, CSV."""
 from __future__ import annotations
 
 import csv
@@ -30,10 +30,97 @@ def _c(text: object, color: str, use_color: bool = True) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Table
+# Compact display helpers
 # ---------------------------------------------------------------------------
 
-def print_result(url: str, status: object, detected: dict, versions: dict,
+_SHORT = {
+    "Google Tag Manager": "GTM",
+    "Google Analytics": "GA",
+    "Google Analytics 4": "GA4",
+    "Microsoft SharePoint": "SharePoint",
+    "Microsoft Clarity": "Clarity",
+    "Tailwind CSS": "Tailwind",
+    "Service Worker": "SW",
+    "Google Fonts": "GFonts",
+    "Font Awesome": "FA",
+    "Amazon CloudFront": "CloudFront",
+    "Amazon S3": "S3",
+    "Firebase Hosting": "Firebase",
+    "GitHub Pages": "GH-Pages",
+}
+
+_CAT_ORDER = [
+    "Web Server", "CDN / Proxy", "Security / WAF", "Hosting / PaaS",
+    "Language", "Backend Framework", "JS Framework", "CSS Framework",
+    "CMS", "E-Commerce", "Analytics", "Tag Manager", "A/B Testing",
+    "Authentication", "Payments", "Database", "Search", "Caching",
+    "Monitoring / Error Tracking", "Chat / Support", "Privacy / Consent",
+    "Email", "Advertising", "Video", "Font", "Build Tool", "Other",
+]
+
+
+def _status_color(code: object) -> str:
+    if code is None:
+        return "red"
+    try:
+        c = int(code)
+    except (TypeError, ValueError):
+        return "red"
+    if 200 <= c < 300:
+        return "green"
+    if 300 <= c < 400:
+        return "yellow"
+    return "red"
+
+
+def _tech_label(name: str, versions: dict) -> str:
+    short = _SHORT.get(name, name)
+    ver = versions.get(name, "")
+    if ver:
+        return f"{short}:{ver}"
+    return short
+
+
+def _ordered_techs(detected: dict, categorized: dict, versions: dict) -> list[str]:
+    cat_map: dict[str, str] = {}
+    for cat, techs in categorized.items():
+        for t in techs:
+            cat_map[t] = cat
+
+    def sort_key(tech: str) -> int:
+        cat = cat_map.get(tech, "Other")
+        try:
+            return _CAT_ORDER.index(cat)
+        except ValueError:
+            return len(_CAT_ORDER)
+
+    ordered = sorted(detected.keys(), key=sort_key)
+    return [_tech_label(t, versions) for t in ordered]
+
+
+# ---------------------------------------------------------------------------
+# Compact one-liner (default) -- httpx style
+# ---------------------------------------------------------------------------
+
+def print_compact(url: str, status: object, detected: dict, versions: dict,
+                  categorized: dict, *, use_color: bool = True) -> None:
+    C = lambda t, col: _c(t, col, use_color)
+
+    parts: list[str] = [C(url, "cyan")]
+    parts.append(_c(f"[{status}]", _status_color(status), use_color))
+
+    if detected:
+        labels = _ordered_techs(detected, categorized, versions)
+        parts.append(C(f"[{', '.join(labels)}]", "white"))
+
+    print(" ".join(parts))
+
+
+# ---------------------------------------------------------------------------
+# Detailed table (--detail mode)
+# ---------------------------------------------------------------------------
+
+def print_detail(url: str, status: object, detected: dict, versions: dict,
                  categorized: dict, *, use_color: bool = True) -> None:
     C = lambda t, col: _c(t, col, use_color)
     divider = "-" * 70
@@ -60,22 +147,19 @@ def print_result(url: str, status: object, detected: dict, versions: dict,
     print()
 
 
-def print_summary(all_results: list, *, use_color: bool = True) -> None:
-    C = lambda t, col: _c(t, col, use_color)
-    total = len(all_results)
-    ok = sum(1 for r in all_results if not r["error"])
-    err = total - ok
-    techs: set[str] = set()
-    for r in all_results:
-        techs.update(r["detected"].keys())
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
 
-    print(C("-" * 70, "dim"))
+def print_summary(total: int, ok: int, err: int, unique_techs: int,
+                  *, use_color: bool = True) -> None:
+    C = lambda t, col: _c(t, col, use_color)
+    err_str = C(str(err), "red") if err else "0"
     print(
-        f"  {C('SUMMARY', 'bold')}  {ok}/{total} scanned  |  "
-        f"{C(str(len(techs)), 'green')} unique technologies  |  "
-        f"{C(str(err), 'red') if err else '0'} errors"
+        f"\n{C('[*]', 'blue')} Scanned {C(str(ok), 'green')}/{total} hosts "
+        f"| {C(str(unique_techs), 'magenta')} unique techs "
+        f"| {err_str} errors"
     )
-    print()
 
 
 # ---------------------------------------------------------------------------
