@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import __version__
@@ -18,7 +20,7 @@ _BANNER = r"""
   \ V  V /  __/| |_) | >  <| | | (_| | |_| |
    \_/\_/ \___||_.__/ /_/\_\_|  \__,_|\__, |
                                        |___/
-                            made by @hacktube5"""
+"""
 
 
 def _load_urls(path: str) -> list[str]:
@@ -65,6 +67,17 @@ def _list_technologies() -> None:
     print(f"\n  Total: {len(FINGERPRINTS)} technologies\n")
 
 
+def _progress_line(done: int, total: int, found: int, errors: int,
+                   use_color: bool) -> str:
+    C = lambda t, col: _c(t, col, use_color)
+    pct = (done * 100) // total if total else 0
+    return (
+        f"\r{C('[INF]', 'blue')} Progress: {C(f'{done}/{total}', 'bold')} "
+        f"({pct}%) | {C(str(found), 'green')} found | "
+        f"{C(str(errors), 'red')} errors"
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     if sys.platform == "win32":
         import io as _io
@@ -86,9 +99,10 @@ def main(argv: list[str] | None = None) -> None:
 examples:
   webxray -u https://example.com
   webxray -l hosts.txt -o results.json
-  webxray -l hosts.txt -t 20 --timeout 15
+  webxray -l hosts.txt -t 50 --timeout 5
   cat urls.txt | webxray --stdin
   webxray -u https://example.com --detail
+  webxray -l hosts.txt -se                    # show errors
   webxray --tech-list""",
     )
     ap.add_argument("-V", "--version", action="version",
@@ -116,8 +130,10 @@ examples:
                     help="Disable ANSI colors")
     ap.add_argument("-q", "--quiet", action="store_true",
                     help="URL<tab>techs only, no banner/summary")
+    ap.add_argument("-se", "--show-errors", action="store_true",
+                    help="Print each failed host (hidden by default)")
     ap.add_argument("-v", "--verbose", action="store_true",
-                    help="Show full error details")
+                    help="Show errors with full error message")
     ap.add_argument("--detail", action="store_true",
                     help="Expanded categorized output per host")
     ap.add_argument("--tech-list", action="store_true",
@@ -158,64 +174,125 @@ examples:
         print(f"{C('[ERR]', 'red')} no URLs provided.", file=sys.stderr)
         sys.exit(1)
 
+    show_progress = not args.quiet and not args.detail and len(urls) > 1
+
     if not args.quiet:
         from .fingerprints import FINGERPRINTS
         n = len(FINGERPRINTS)
         print(C(_BANNER, "cyan"), end="")
-        print(C(f"v{__version__}", "bold"))
-        print()
-        print(f"      {C(f'{n} fingerprints', 'dim')} | "
+        print(f"      {C(f'v{__version__}', 'bold')} | "
+              f"{C(f'{n} fingerprints', 'dim')} | "
               f"{C('zero deps', 'dim')} | "
               f"{C('zero API keys', 'dim')}")
+        print(f"      {C('made by', 'dim')} {C('@hacktube5', 'bold')}")
         print(f"      {C(f'{len(urls)} target(s)', 'bold')} / "
               f"{C(f'{args.threads} threads', 'bold')}")
         print()
 
+    # Graceful Ctrl+C
+    stop_event = threading.Event()
+    original_sigint = signal.getsignal(signal.SIGINT)
+
+    def _handle_sigint(sig, frame):
+        if stop_event.is_set():
+            signal.signal(signal.SIGINT, original_sigint)
+            raise KeyboardInterrupt
+        stop_event.set()
+        if not args.quiet:
+            print(f"\n{C('[!]', 'yellow')} Ctrl+C received, stopping...",
+                  file=sys.stderr)
+
+    signal.signal(signal.SIGINT, _handle_sigint)
+
     lock = threading.Lock()
-    done = [0]
+    done_count = 0
+    found_count = 0
+    err_count = 0
     total = len(urls)
     all_results: list[dict] = []
     unique_techs: set[str] = set()
+    last_progress = [0.0]
 
-    with ThreadPoolExecutor(max_workers=args.threads) as pool:
-        futures = {
-            pool.submit(scan_url, url, args.timeout, args.user_agent, args.retries): url
-            for url in urls
-        }
-        for future in as_completed(futures):
-            res = future.result()
+    try:
+        with ThreadPoolExecutor(max_workers=args.threads) as pool:
+            futures = {
+                pool.submit(scan_url, url, args.timeout, args.user_agent, args.retries): url
+                for url in urls
+            }
 
-            with lock:
-                done[0] += 1
-                all_results.append(res)
-                unique_techs.update(res["detected"].keys())
-                idx = done[0]
+            for future in as_completed(futures):
+                if stop_event.is_set():
+                    for f in futures:
+                        f.cancel()
+                    break
 
-            if res["error"]:
-                if not args.quiet:
-                    if args.verbose:
+                res = future.result()
+
+                with lock:
+                    done_count += 1
+                    all_results.append(res)
+                    unique_techs.update(res["detected"].keys())
+                    if res["error"]:
+                        err_count += 1
+                    elif res["detected"]:
+                        found_count += 1
+
+                if res["error"]:
+                    if args.verbose and not args.quiet:
+                        if show_progress:
+                            print("\r" + " " * 80 + "\r", end="", file=sys.stderr)
                         print(f"{C('[ERR]', 'red')} {res['url']} {C(res['error'], 'dim')}")
-                    else:
+                    elif args.show_errors and not args.quiet:
+                        if show_progress:
+                            print("\r" + " " * 80 + "\r", end="", file=sys.stderr)
                         print(f"{C('[ERR]', 'red')} {res['url']}")
-                continue
+                    # Progress updates on stderr for large scans
+                    if show_progress:
+                        now = time.monotonic()
+                        if now - last_progress[0] > 0.25:
+                            last_progress[0] = now
+                            print(_progress_line(done_count, total, found_count,
+                                                 err_count, color),
+                                  end="", file=sys.stderr, flush=True)
+                    continue
 
-            if args.quiet:
-                techs = sorted(res["detected"].keys())
-                if techs:
-                    print(f"{res['url']}\t{', '.join(techs)}")
-            elif not args.json and not args.csv:
-                if args.detail:
-                    print_detail(
-                        res["url"], res["status"],
-                        res["detected"], res["versions"],
-                        res["categorized"], use_color=color,
-                    )
-                else:
-                    print_compact(
-                        res["url"], res["status"],
-                        res["detected"], res["versions"],
-                        res["categorized"], use_color=color,
-                    )
+                # Clear progress line before printing result
+                if show_progress:
+                    print("\r" + " " * 80 + "\r", end="", file=sys.stderr)
+
+                if args.quiet:
+                    techs = sorted(res["detected"].keys())
+                    if techs:
+                        print(f"{res['url']}\t{', '.join(techs)}")
+                elif not args.json and not args.csv:
+                    if args.detail:
+                        print_detail(
+                            res["url"], res["status"],
+                            res["detected"], res["versions"],
+                            res["categorized"], use_color=color,
+                        )
+                    else:
+                        print_compact(
+                            res["url"], res["status"],
+                            res["detected"], res["versions"],
+                            res["categorized"], use_color=color,
+                        )
+
+                # Redraw progress after result
+                if show_progress:
+                    last_progress[0] = time.monotonic()
+                    print(_progress_line(done_count, total, found_count,
+                                         err_count, color),
+                          end="", file=sys.stderr, flush=True)
+
+    except KeyboardInterrupt:
+        pass
+    finally:
+        signal.signal(signal.SIGINT, original_sigint)
+
+    # Clear progress line
+    if show_progress:
+        print("\r" + " " * 80 + "\r", end="", file=sys.stderr)
 
     # File/format output
     if args.json:
@@ -240,5 +317,9 @@ examples:
     # Summary
     if not args.quiet:
         ok = sum(1 for r in all_results if not r["error"])
-        err = total - ok
-        print_summary(total, ok, err, len(unique_techs), use_color=color)
+        err = len(all_results) - ok
+        print_summary(len(all_results), ok, err, len(unique_techs), use_color=color)
+        if stop_event.is_set():
+            skipped = total - len(all_results)
+            if skipped > 0:
+                print(f"{C('[!]', 'yellow')} {skipped} targets skipped (interrupted)")
