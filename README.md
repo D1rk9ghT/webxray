@@ -1,5 +1,7 @@
 # webxray
 
+**Made by [@hacktube5](https://github.com/D1rk9ghT)**
+
 Fast, fingerprint-based web technology detector. X-ray any website's tech stack from the command line.
 
 **Zero dependencies. Zero API keys. Pure Python stdlib.**

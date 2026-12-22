@@ -8,7 +8,7 @@ Zero external dependencies. Zero API keys. Pure Python stdlib.
 from __future__ import annotations
 
 __version__ = "1.0.0"
-__author__ = "D1rk9ghT"
+__author__ = "hacktube5"
 
 from .detector import detect_technologies  # noqa: F401
 from .scanner import scan_url, fetch_url   # noqa: F401

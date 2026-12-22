@@ -8,7 +8,7 @@ version = "1.0.0"
 description = "Fast, fingerprint-based web technology detector — zero dependencies, zero API keys"
 requires-python = ">=3.9"
 license = {text = "MIT"}
-authors = [{name = "D1rk9ghT"}]
+authors = [{name = "hacktube5"}]
 keywords = ["security", "recon", "fingerprint", "web", "technology", "detection", "bug-bounty"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
