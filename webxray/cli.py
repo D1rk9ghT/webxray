@@ -54,7 +54,7 @@ def _list_technologies() -> None:
         print(f"\n  [{cat}]")
         for tech in in_db:
             sigs = FINGERPRINTS[tech]
-            methods = [k for k in ("headers", "cookies", "html", "meta") if k in sigs]
+            methods = [k for k in ("headers", "cookies", "html", "meta", "js", "scriptSrc") if k in sigs]
             print(f"    {tech}  ({', '.join(methods)})")
             placed.add(tech)
 
@@ -138,6 +138,8 @@ examples:
                     help="Show errors with full error message")
     ap.add_argument("--detail", action="store_true",
                     help="Expanded categorized output per host")
+    ap.add_argument("--no-js", action="store_true",
+                    help="Skip fetching JS bundles (faster, less accurate)")
     ap.add_argument("--tech-list", action="store_true",
                     help="List all detectable technologies and exit")
 
@@ -217,9 +219,10 @@ examples:
 
     try:
         with ThreadPoolExecutor(max_workers=args.threads) as pool:
+            fetch_js = not args.no_js
             futures = {
                 pool.submit(scan_url, url, args.timeout, args.user_agent,
-                           args.retries, args.follow_redirects): url
+                           args.retries, args.follow_redirects, fetch_js): url
                 for url in urls
             }
 
@@ -269,17 +272,9 @@ examples:
                         print(f"{res['url']}\t{', '.join(techs)}")
                 elif not args.json and not args.csv:
                     if args.detail:
-                        print_detail(
-                            res["url"], res["status"],
-                            res["detected"], res["versions"],
-                            res["categorized"], use_color=color,
-                        )
+                        print_detail(res, use_color=color)
                     else:
-                        print_compact(
-                            res["url"], res["status"],
-                            res["detected"], res["versions"],
-                            res["categorized"], use_color=color,
-                        )
+                        print_compact(res, use_color=color)
 
                 # Redraw progress after result
                 if show_progress:

@@ -98,16 +98,43 @@ def _ordered_techs(detected: dict, categorized: dict, versions: dict) -> list[st
     return [_tech_label(t, versions) for t in ordered]
 
 
+def _redirect_display(res: dict, use_color: bool) -> str:
+    """Build redirect chain string like httpx: input [301] -> target."""
+    C = lambda t, col: _c(t, col, use_color)
+    chain = res.get("redirect_chain", [])
+    if not chain or len(chain) < 2:
+        return ""
+
+    parts = []
+    for hop in chain:
+        url = hop.get("url", "")
+        code = hop.get("status")
+        if code is not None:
+            parts.append(f"{C(url, 'cyan')} {_c(f'[{code}]', _status_color(code), use_color)}")
+        else:
+            parts.append(C(url, "cyan"))
+
+    return " -> ".join(parts)
+
+
 # ---------------------------------------------------------------------------
 # Compact one-liner (default) -- httpx style
 # ---------------------------------------------------------------------------
 
-def print_compact(url: str, status: object, detected: dict, versions: dict,
-                  categorized: dict, *, use_color: bool = True) -> None:
+def print_compact(res: dict, *, use_color: bool = True) -> None:
     C = lambda t, col: _c(t, col, use_color)
+    url = res["url"]
+    status = res["status"]
+    detected = res["detected"]
+    versions = res["versions"]
+    categorized = res["categorized"]
 
-    parts: list[str] = [C(url, "cyan")]
-    parts.append(_c(f"[{status}]", _status_color(status), use_color))
+    redir = _redirect_display(res, use_color)
+    if redir:
+        parts: list[str] = [redir]
+    else:
+        parts = [C(url, "cyan")]
+        parts.append(_c(f"[{status}]", _status_color(status), use_color))
 
     if detected:
         labels = _ordered_techs(detected, categorized, versions)
@@ -120,14 +147,23 @@ def print_compact(url: str, status: object, detected: dict, versions: dict,
 # Detailed table (--detail mode)
 # ---------------------------------------------------------------------------
 
-def print_detail(url: str, status: object, detected: dict, versions: dict,
-                 categorized: dict, *, use_color: bool = True) -> None:
+def print_detail(res: dict, *, use_color: bool = True) -> None:
     C = lambda t, col: _c(t, col, use_color)
     divider = "-" * 70
+    url = res["url"]
+    status = res["status"]
+    detected = res["detected"]
+    versions = res["versions"]
+    categorized = res["categorized"]
 
     print(f"\n{C(divider, 'dim')}")
     print(f" {C('TARGET', 'bold')}  {C(url, 'cyan')}")
     print(f" {C('STATUS', 'bold')}  {status}")
+
+    redir = _redirect_display(res, use_color)
+    if redir:
+        print(f" {C('REDIR', 'bold')}   {redir}")
+
     print(C(divider, "dim"))
 
     if not detected:
@@ -171,7 +207,9 @@ def build_json(all_results: list) -> list[dict]:
     for res in sorted(all_results, key=lambda r: r["url"]):
         entry: dict = {
             "url": res["url"],
+            "input_url": res.get("input_url", res["url"]),
             "status": res["status"],
+            "redirect_chain": res.get("redirect_chain", []),
             "technologies": {},
             "error": res["error"],
         }
@@ -198,15 +236,25 @@ def write_json(all_results: list, path: str | None = None) -> str:
 # CSV
 # ---------------------------------------------------------------------------
 
-_FIELDS = ["url", "status", "technology", "version", "category", "sources", "error"]
+_FIELDS = ["url", "input_url", "status", "redirect", "technology", "version",
+           "category", "sources", "error"]
 
 
 def write_csv(all_results: list, path: str | None = None) -> str:
     rows: list[dict] = []
     for res in sorted(all_results, key=lambda r: r["url"]):
+        input_url = res.get("input_url", res["url"])
+        chain = res.get("redirect_chain", [])
+        redir_str = ""
+        if chain and input_url != res["url"]:
+            redir_str = " -> ".join(
+                f"{h['url']} [{h.get('status', '')}]" for h in chain
+            )
+
         if res["error"]:
             rows.append(dict.fromkeys(_FIELDS, ""))
             rows[-1]["url"] = res["url"]
+            rows[-1]["input_url"] = input_url
             rows[-1]["error"] = res["error"]
             continue
 
@@ -218,7 +266,9 @@ def write_csv(all_results: list, path: str | None = None) -> str:
         for tech, sources in res["detected"].items():
             rows.append({
                 "url": res["url"],
+                "input_url": input_url,
                 "status": res["status"] or "",
+                "redirect": redir_str,
                 "technology": tech,
                 "version": res["versions"].get(tech, ""),
                 "category": cat_map.get(tech, ""),
@@ -229,7 +279,9 @@ def write_csv(all_results: list, path: str | None = None) -> str:
         if not res["detected"]:
             rows.append(dict.fromkeys(_FIELDS, ""))
             rows[-1]["url"] = res["url"]
+            rows[-1]["input_url"] = input_url
             rows[-1]["status"] = res["status"] or ""
+            rows[-1]["redirect"] = redir_str
 
     if path:
         with open(path, "w", newline="", encoding="utf-8") as f:

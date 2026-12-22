@@ -16,7 +16,7 @@ CATEGORIES: dict[str, list[str]] = {
     ],
     "Language": [
         "PHP", "ASP.NET", "Java / Servlet", "Python", "Ruby", "Node.js",
-        "Go", "Perl", "ColdFusion", "Erlang",
+        "Go", "Perl", "ColdFusion", "Erlang", "TypeScript",
     ],
     "Backend Framework": [
         "Django", "Flask", "FastAPI", "Ruby on Rails", "Laravel", "Symfony",
@@ -25,8 +25,9 @@ CATEGORIES: dict[str, list[str]] = {
     ],
     "JS Framework": [
         "Next.js", "Nuxt.js", "Gatsby", "Svelte / SvelteKit", "Remix",
-        "Astro", "Angular", "React", "Vue.js", "jQuery", "Ember.js",
-        "Backbone.js", "Alpine.js", "HTMX", "Turbo / Hotwire", "Stimulus",
+        "Astro", "Angular", "React", "React Router", "Vue.js", "jQuery",
+        "Ember.js", "Backbone.js", "Alpine.js", "HTMX", "Turbo / Hotwire",
+        "Stimulus",
     ],
     "CSS Framework": [
         "Bootstrap", "Tailwind CSS", "Bulma", "Foundation", "Materialize",
@@ -84,7 +85,7 @@ CATEGORIES: dict[str, list[str]] = {
     ],
     "JS Library": [
         "Lodash", "Moment.js", "Axios", "D3.js", "Three.js", "Chart.js",
-        "Socket.IO",
+        "Socket.IO", "Apollo", "Redux", "Emotion", "styled-components",
     ],
     "Fonts & Icons": [
         "Font Awesome", "Google Fonts", "Adobe Fonts / Typekit", "Material Icons",

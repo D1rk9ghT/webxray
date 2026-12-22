@@ -216,35 +216,121 @@ FINGERPRINTS: dict[str, dict] = {
         "headers": {"x-nextjs-cache": r".+", "x-powered-by": r"Next\.js"},
         "cookies": [r"\b__next\b"],
         "html": [r"/_next/static/", r'"buildId"\s*:', r"__NEXT_DATA__"],
+        "scriptSrc": [r"/_next/static/"],
+        "js": [r"__NEXT_DATA__|__next_f", r"NextResponse|NextRequest"],
+        "implies": ["React"],
     },
     "Nuxt.js": {
         "html": [r"window\.__NUXT__", r"/_nuxt/[a-zA-Z0-9]", r'id="__nuxt"'],
+        "scriptSrc": [r"/_nuxt/"],
+        "js": [r"__NUXT__|nuxtApp", r"useNuxtApp"],
+        "implies": ["Vue.js"],
+    },
+    "React Router": {
+        "html": [r"react-router", r"data-reactrouter"],
+        "js": [
+            r"\bUNSAFE_NavigationContext\b",
+            r"\bcreateBrowserRouter\b",
+            r"\bReact Router\b",
+            r"react-router-dom",
+            r"\bmatchRoutes\b",
+            r"\bRouteErrorBoundary\b",
+            r"\buseNavigate\b",
+        ],
+        "implies": ["React"],
+    },
+    "Apollo": {
+        "html": [r"apollo-client", r"@apollo/client", r"apollographql\.com"],
+        "js": [
+            r"\bApolloClient\b",
+            r"\bInMemoryCache\b",
+            r"@apollo/client",
+            r"apollo-link",
+            r"\bApolloProvider\b",
+            r"ApolloError",
+            r"[\"\']\./[Aa]pollo[\w-]*\.js[\"']",
+        ],
+        "implies": ["GraphQL"],
+    },
+    "Redux": {
+        "html": [r"redux\.min\.js"],
+        "js": [
+            r"\bcreateStore\b.*\bcombineReducers\b|\bcombineReducers\b.*\bcreateStore\b",
+            r"@reduxjs/toolkit",
+            r"\bconfigureStore\b.*\breducers\b",
+            r"__REDUX_DEVTOOLS_EXTENSION__",
+        ],
+        "implies": ["React"],
+    },
+    "Emotion": {
+        "html": [r"data-emotion"],
+        "js": [r"@emotion/react", r"@emotion/styled", r"\bemotionCss\b"],
+    },
+    "styled-components": {
+        "html": [r"data-styled", r"__sc-[a-zA-Z0-9]"],
+        "js": [r"styled-components", r"__sc-[a-zA-Z0-9]"],
+    },
+    "TypeScript": {
+        "js": [
+            r"__decorate\s*\(\s*\[",
+            r"__metadata\s*\(\s*[\"']design:",
+            r"[\"']\./[\w./-]+\.tsx?[\"']",
+        ],
     },
     "Gatsby": {
         "html": [
             r"gatsby-script-", r"gatsby-image",
             r"/gatsby-browser-entry\.js", r"gatsby-chunk-mapping",
         ],
+        "js": [r"gatsby-browser-entry", r"gatsbyImageData"],
+        "implies": ["React"],
     },
     "Svelte / SvelteKit": {
         "html": [r"__sveltekit/", r'class="[^"]*svelte-[a-z0-9]{5,}', r"__data\.json"],
+        "js": [
+            r"\bSvelteComponent\b",
+            r"svelte/internal",
+            r"create_fragment",
+        ],
     },
     "Remix": {
         "html": [r"__remix_context", r"window\.__remixContext"],
+        "js": [r"@remix-run/react", r"__remixContext"],
+        "implies": ["React"],
     },
     "Astro": {
         "html": [r"/_astro/[a-zA-Z0-9]", r'class="astro-[A-Za-z0-9]'],
+        "scriptSrc": [r"/_astro/"],
     },
     "Angular": {
         "html": [
             r'ng-version="[\d.]+"', r"\bng-app\b", r"\bng-controller\b",
             r"angular\.min\.js", r"<app-root\b",
         ],
+        "scriptSrc": [r"angular(?:\.min)?\.js"],
+        "js": [
+            r"\u0275\u0275defineComponent",
+            r"@angular/core",
+            r"\bNgModule\b",
+            r"platformBrowserDynamic",
+        ],
     },
     "React": {
         "html": [
             r"react\.production\.min\.js", r"react-dom\.production",
             r"data-reactroot", r"\breact-app\b",
+            r'id="__next"',
+        ],
+        "scriptSrc": [
+            r"react(?:\.production)?(?:\.min)?\.js",
+            r"react-dom",
+        ],
+        "js": [
+            r"__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED",
+            r"\breact\.production\b",
+            r"\breactDOMServer\b",
+            r"\bReactCurrentOwner\b",
+            r"react-dom",
         ],
     },
     "Vue.js": {
@@ -252,9 +338,18 @@ FINGERPRINTS: dict[str, dict] = {
             r"vue\.runtime\.min\.js", r"vue\.min\.js", r"vue\.global\.prod\.js",
             r"\bv-cloak\b", r"data-v-[a-f0-9]{6,}",
         ],
+        "scriptSrc": [r"vue(?:\.global|\.runtime)?(?:\.prod)?(?:\.min)?\.js"],
+        "js": [
+            r"\b__VUE__\b",
+            r"\b__VUE_HMR_RUNTIME__\b",
+            r"createVNode|createElementVNode",
+            r"Vue\.version\s*=",
+        ],
     },
     "jQuery": {
         "html": [r"jquery[.\-/][\d]", r"jquery\.min\.js"],
+        "scriptSrc": [r"jquery(?:\.min)?\.js"],
+        "js": [r"\.fn\.jquery\s*=", r"jQuery\s+v?\d+\.\d+"],
     },
     "Ember.js": {
         "html": [r"ember\.js", r"ember-cli-", r"data-ember-action"],
@@ -572,8 +667,7 @@ FINGERPRINTS: dict[str, dict] = {
         "headers": {"x-nf-request-id": r"[a-f0-9-]+", "server": r"Netlify"},
     },
     "GitHub Pages": {
-        "headers": {"server": r"GitHub\.com", "x-github-request-id": r".+"},
-        "html": [r'<link[^>]+github\.githubassets\.com'],
+        "html": [r'<meta[^>]+name="hostname"[^>]+content="[^"]*github\.io"'],
     },
     "Firebase Hosting": {
         "headers": {"x-powered-by": r"Express", "server": r"Google Frontend"},
@@ -648,9 +742,16 @@ FINGERPRINTS: dict[str, dict] = {
     # =========================================================================
     "Webpack": {
         "html": [r"\bwebpackJsonp\b", r"\b__webpack_require__\b", r"\bwebpackChunk[A-Z_]"],
+        "js": [r"\b__webpack_require__\b", r"\bwebpackChunk\b"],
     },
     "Vite": {
-        "html": [r"/@vite/client", r"/assets/index-[a-zA-Z0-9]+\.js"],
+        "html": [
+            r"/@vite/client",
+            r'<script[^>]+type="module"[^>]+/assets/index-[a-zA-Z0-9]+\.js',
+            r'<link[^>]+/assets/index-[a-zA-Z0-9]+\.css[^>]+crossorigin',
+        ],
+        "scriptSrc": [r"/@vite/client"],
+        "js": [r"/@vite/client", r"\bVITE_"],
     },
     "Parcel": {
         "html": [r"/parcel-[a-f0-9]+\.js"],
@@ -661,6 +762,8 @@ FINGERPRINTS: dict[str, dict] = {
     # =========================================================================
     "Lodash": {
         "html": [r"lodash\.min\.js", r"lodash\.core\.min\.js"],
+        "scriptSrc": [r"lodash(?:\.min)?\.js"],
+        "js": [r"lodash\.VERSION\s*=", r"\b_\.VERSION\b.*lodash"],
     },
     "Moment.js": {
         "html": [r"moment\.min\.js", r"moment-with-locales\.min\.js"],
@@ -755,6 +858,8 @@ FINGERPRINTS: dict[str, dict] = {
     # =========================================================================
     "Sentry": {
         "html": [r"browser\.sentry-cdn\.com/[\d.]+/bundle", r"Sentry\.init\("],
+        "scriptSrc": [r"sentry-cdn\.com/", r"@sentry/browser"],
+        "js": [r"\bSentry\.init\b", r"@sentry/browser", r"sentryWrapped"],
     },
     "Datadog RUM": {
         "html": [r"www\.datadoghq-browser-agent\.com/", r"dd-rum-synth"],
@@ -823,6 +928,13 @@ FINGERPRINTS: dict[str, dict] = {
         "html": [
             r"""["'](?:https?://[^"']*)?/graphql["']""",
             r"graphiql\.min\.js", r"GraphQL Playground",
+        ],
+        "js": [
+            r"\b__typename\b",
+            r"\bGraphQLSchema\b",
+            r"/graphql",
+            r"graphql-tag",
+            r"\bgql\s*`",
         ],
     },
     "Swagger UI": {
