@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import re
 import signal
 import sys
 import threading
@@ -116,15 +117,228 @@ def _list_technologies() -> None:
 
 
 def _progress_line(done: int, total: int, found: int, errors: int,
-                   use_color: bool) -> str:
+                   filtered: int, use_color: bool) -> str:
     C = lambda t, col: _c(t, col, use_color)
     pct = (done * 100) // total if total else 0
+    filt = f" | {C(str(filtered), 'yellow')} filtered" if filtered else ""
     return (
         f"\r{C('[INF]', 'blue')} Progress: {C(f'{done}/{total}', 'bold')} "
         f"({pct}%) | {C(str(found), 'green')} found | "
-        f"{C(str(errors), 'red')} errors"
+        f"{C(str(errors), 'red')} errors{filt}"
     )
 
+
+# ---------------------------------------------------------------------------
+# Match / Filter engine
+# ---------------------------------------------------------------------------
+
+def _parse_codes(s: str | None) -> set[int] | None:
+    if not s:
+        return None
+    codes: set[int] = set()
+    for part in s.split(","):
+        part = part.strip()
+        if part:
+            try:
+                codes.add(int(part))
+            except ValueError:
+                pass
+    return codes or None
+
+
+def _parse_lengths(s: str | None) -> list | None:
+    """Parse length spec: '1234', '100,200', '100-500', '>1000', '<500'."""
+    if not s:
+        return None
+    specs: list = []
+    for part in s.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part and not part.startswith(("-", "<", ">")):
+            lo, hi = part.split("-", 1)
+            try:
+                specs.append(("range", int(lo), int(hi)))
+            except ValueError:
+                pass
+        elif part.startswith(">"):
+            try:
+                specs.append(("gt", int(part[1:])))
+            except ValueError:
+                pass
+        elif part.startswith("<"):
+            try:
+                specs.append(("lt", int(part[1:])))
+            except ValueError:
+                pass
+        else:
+            try:
+                specs.append(("eq", int(part)))
+            except ValueError:
+                pass
+    return specs or None
+
+
+def _length_matches(cl: int, specs: list) -> bool:
+    for spec in specs:
+        if spec[0] == "eq" and cl == spec[1]:
+            return True
+        if spec[0] == "range" and spec[1] <= cl <= spec[2]:
+            return True
+        if spec[0] == "gt" and cl > spec[1]:
+            return True
+        if spec[0] == "lt" and cl < spec[1]:
+            return True
+    return False
+
+
+def _parse_techs(s: str | None) -> list[str] | None:
+    if not s:
+        return None
+    return [t.strip().lower() for t in s.split(",") if t.strip()]
+
+
+def _techs_match(detected: dict, patterns: list[str]) -> bool:
+    """Substring match: '-mt react' matches 'React' and 'React Router'."""
+    detected_lower = [t.lower() for t in detected]
+    for pat in patterns:
+        for det in detected_lower:
+            if pat in det:
+                return True
+    return False
+
+
+def _cats_match(categorized: dict, patterns: list[str]) -> bool:
+    result_cats = [c.lower() for c in categorized]
+    for pat in patterns:
+        for cat in result_cats:
+            if pat in cat:
+                return True
+    return False
+
+
+def _headers_match(headers: dict, specs: list[str]) -> bool:
+    """Check 'name:regex' header specs."""
+    for spec in specs:
+        if ":" not in spec:
+            continue
+        name, pattern = spec.split(":", 1)
+        name = name.strip().lower()
+        pattern = pattern.strip()
+        val = headers.get(name, "")
+        if val and re.search(pattern, val, re.IGNORECASE):
+            return True
+    return False
+
+
+class _Filters:
+    """Pre-parsed match/filter criteria."""
+
+    __slots__ = (
+        "mc", "ml", "ms", "mr", "mt", "mh", "mcat",
+        "fc", "fl", "fs", "fr", "ft", "fh", "fcat",
+        "active",
+    )
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self.mc = _parse_codes(args.match_code)
+        self.ml = _parse_lengths(args.match_length)
+        self.ms: str | None = args.match_string
+        self.mr: re.Pattern | None = (
+            re.compile(args.match_regex, re.IGNORECASE) if args.match_regex else None
+        )
+        self.mt = _parse_techs(args.match_tech)
+        self.mh: list[str] | None = args.match_header or None
+        self.mcat = _parse_techs(args.match_category)
+
+        self.fc = _parse_codes(args.filter_code)
+        self.fl = _parse_lengths(args.filter_length)
+        self.fs: str | None = args.filter_string
+        self.fr: re.Pattern | None = (
+            re.compile(args.filter_regex, re.IGNORECASE) if args.filter_regex else None
+        )
+        self.ft = _parse_techs(args.filter_tech)
+        self.fh: list[str] | None = args.filter_header or None
+        self.fcat = _parse_techs(args.filter_category)
+
+        self.active = any(
+            getattr(self, a) is not None
+            for a in self.__slots__ if a != "active"
+        )
+
+    def should_show(self, res: dict) -> bool:
+        if not self.active:
+            return True
+
+        status = res.get("status")
+        cl = res.get("content_length", 0)
+        body = res.get("body", "")
+        detected = res.get("detected", {})
+        categorized = res.get("categorized", {})
+        headers = res.get("_headers", {})
+
+        # --- Matchers (all must pass) ---
+        if self.mc is not None:
+            if status not in self.mc:
+                return False
+
+        if self.ml is not None:
+            if not _length_matches(cl, self.ml):
+                return False
+
+        if self.ms is not None:
+            if self.ms not in body:
+                return False
+
+        if self.mr is not None:
+            if not self.mr.search(body):
+                return False
+
+        if self.mt is not None:
+            if not _techs_match(detected, self.mt):
+                return False
+
+        if self.mh is not None:
+            if not _headers_match(headers, self.mh):
+                return False
+
+        if self.mcat is not None:
+            if not _cats_match(categorized, self.mcat):
+                return False
+
+        # --- Filters / excluders (any match = exclude) ---
+        if self.fc is not None:
+            if status in self.fc:
+                return False
+
+        if self.fl is not None:
+            if _length_matches(cl, self.fl):
+                return False
+
+        if self.fs is not None:
+            if self.fs in body:
+                return False
+
+        if self.fr is not None:
+            if self.fr.search(body):
+                return False
+
+        if self.ft is not None:
+            if _techs_match(detected, self.ft):
+                return False
+
+        if self.fh is not None:
+            if _headers_match(headers, self.fh):
+                return False
+
+        if self.fcat is not None:
+            if _cats_match(categorized, self.fcat):
+                return False
+
+        return True
+
+
+# ---------------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> None:
     if sys.platform == "win32":
@@ -150,6 +364,8 @@ examples:
   webxray -l hosts.txt -o results.json
   webxray -l hosts.txt -t 50 --timeout 5
   webxray -l ip-ranges.txt -t 100 --no-js    # scan CIDR ranges
+  webxray -l hosts.txt -mc 200 -mt react      # only 200s with React
+  webxray -l hosts.txt -fc 403,404 -ft cloudflare
   cat urls.txt | webxray --stdin
   webxray -u https://example.com --detail
   webxray -l hosts.txt -se                    # show errors
@@ -192,6 +408,40 @@ examples:
                     help="Skip fetching JS bundles (faster, less accurate)")
     ap.add_argument("--tech-list", action="store_true",
                     help="List all detectable technologies and exit")
+
+    # --- Matchers (include only if ALL match) ---
+    match = ap.add_argument_group("matchers (include only if all match)")
+    match.add_argument("-mc", "--match-code", metavar="CODES",
+                       help="Match status codes (comma-separated, e.g. 200,301)")
+    match.add_argument("-ml", "--match-length", metavar="LEN",
+                       help="Match content length (e.g. 1234, 100-500, >1000, <500)")
+    match.add_argument("-ms", "--match-string", metavar="STR",
+                       help="Match string in response body")
+    match.add_argument("-mr", "--match-regex", metavar="RE",
+                       help="Match regex in response body")
+    match.add_argument("-mt", "--match-tech", metavar="TECHS",
+                       help="Match technology (comma-separated, substring, e.g. react,nginx)")
+    match.add_argument("-mh", "--match-header", metavar="N:V", action="append",
+                       help="Match header name:regex (repeatable)")
+    match.add_argument("-mcat", "--match-category", metavar="CATS",
+                       help="Match category (comma-separated, e.g. 'js framework,cms')")
+
+    # --- Filters / excluders (exclude if ANY match) ---
+    filt = ap.add_argument_group("filters (exclude if any match)")
+    filt.add_argument("-fc", "--filter-code", metavar="CODES",
+                      help="Exclude status codes (comma-separated)")
+    filt.add_argument("-fl", "--filter-length", metavar="LEN",
+                      help="Exclude content length (e.g. 0, 100-500, <100)")
+    filt.add_argument("-fs", "--filter-string", metavar="STR",
+                      help="Exclude if body contains string")
+    filt.add_argument("-fr", "--filter-regex", metavar="RE",
+                      help="Exclude if body matches regex")
+    filt.add_argument("-ft", "--filter-tech", metavar="TECHS",
+                      help="Exclude technology (comma-separated, substring)")
+    filt.add_argument("-fh", "--filter-header", metavar="N:V", action="append",
+                      help="Exclude header name:regex (repeatable)")
+    filt.add_argument("-fcat", "--filter-category", metavar="CATS",
+                      help="Exclude category (comma-separated)")
 
     args = ap.parse_args(argv)
     color = not args.no_color
@@ -236,6 +486,8 @@ examples:
               file=sys.stderr)
         sys.exit(1)
 
+    filters = _Filters(args)
+
     show_progress = not args.quiet and not args.detail and len(urls) > 1
 
     if not args.quiet:
@@ -276,6 +528,7 @@ examples:
     done_count = 0
     found_count = 0
     err_count = 0
+    filtered_count = 0
     total = len(urls)
     all_results: list[dict] = []
     unique_techs: set[str] = set()
@@ -298,14 +551,36 @@ examples:
 
                 res = future.result()
 
+                # Apply match/filter before anything else
+                show = True
+                if not res["error"] and filters.active:
+                    show = filters.should_show(res)
+
+                # Strip heavy fields (body, raw headers) -- not needed downstream
+                res.pop("body", None)
+                res.pop("_headers", None)
+
                 with lock:
                     done_count += 1
-                    all_results.append(res)
-                    unique_techs.update(res["detected"].keys())
+                    if not show:
+                        filtered_count += 1
+                    else:
+                        all_results.append(res)
+                        unique_techs.update(res["detected"].keys())
                     if res["error"]:
                         err_count += 1
-                    elif res["detected"]:
+                    elif show and res["detected"]:
                         found_count += 1
+
+                if not show:
+                    if show_progress:
+                        now = time.monotonic()
+                        if now - last_progress[0] > 0.25:
+                            last_progress[0] = now
+                            print(_progress_line(done_count, total, found_count,
+                                                 err_count, filtered_count, color),
+                                  end="", file=sys.stderr, flush=True)
+                    continue
 
                 if res["error"]:
                     if args.verbose and not args.quiet:
@@ -316,13 +591,12 @@ examples:
                         if show_progress:
                             print("\r" + " " * 80 + "\r", end="", file=sys.stderr)
                         print(f"{C('[ERR]', 'red')} {res['url']}")
-                    # Progress updates on stderr for large scans
                     if show_progress:
                         now = time.monotonic()
                         if now - last_progress[0] > 0.25:
                             last_progress[0] = now
                             print(_progress_line(done_count, total, found_count,
-                                                 err_count, color),
+                                                 err_count, filtered_count, color),
                                   end="", file=sys.stderr, flush=True)
                     continue
 
@@ -344,7 +618,7 @@ examples:
                 if show_progress:
                     last_progress[0] = time.monotonic()
                     print(_progress_line(done_count, total, found_count,
-                                         err_count, color),
+                                         err_count, filtered_count, color),
                           end="", file=sys.stderr, flush=True)
 
     except KeyboardInterrupt:
@@ -380,8 +654,9 @@ examples:
     if not args.quiet:
         ok = sum(1 for r in all_results if not r["error"])
         err = len(all_results) - ok
-        print_summary(len(all_results), ok, err, len(unique_techs), use_color=color)
+        print_summary(len(all_results), ok, err, len(unique_techs),
+                      filtered=filtered_count, use_color=color)
         if stop_event.is_set():
-            skipped = total - len(all_results)
+            skipped = total - done_count
             if skipped > 0:
                 print(f"{C('[!]', 'yellow')} {skipped} targets skipped (interrupted)")

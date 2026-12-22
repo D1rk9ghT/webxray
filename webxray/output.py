@@ -188,13 +188,14 @@ def print_detail(res: dict, *, use_color: bool = True) -> None:
 # ---------------------------------------------------------------------------
 
 def print_summary(total: int, ok: int, err: int, unique_techs: int,
-                  *, use_color: bool = True) -> None:
+                  *, filtered: int = 0, use_color: bool = True) -> None:
     C = lambda t, col: _c(t, col, use_color)
     err_str = C(str(err), "red") if err else "0"
+    filt_str = f" | {C(str(filtered), 'yellow')} filtered" if filtered else ""
     print(
         f"\n{C('[*]', 'blue')} Scanned {C(str(ok), 'green')}/{total} hosts "
         f"| {C(str(unique_techs), 'magenta')} unique techs "
-        f"| {err_str} errors"
+        f"| {err_str} errors{filt_str}"
     )
 
 
